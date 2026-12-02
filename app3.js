@@ -47,6 +47,46 @@ $('t-hide').onclick=()=>{['p-hue','p-sw','p-wet','p-tool'].forEach(id=>{$(id).cl
 function brushLbl(){const b=$('t-brush');if(!b)return;b.innerHTML='Brush<br>'+SHP[shp].n;b.classList.toggle('sel',shp>0);}
 $('t-brush').onclick=()=>{shp=(shp+1)%SHN;ui.br=shp;saveUI();brushLbl();note('Brush: '+SHP[shp].n+(shp?' (blasts and splats become this shape)':''));};
 $('t-undo').onclick=$('undo').onclick=undo;
+/* Recording length fix. MediaRecorder files carry duration 0 in the header, so phone galleries show a wrong length. Stamp the real length into MP4 (mvhd, tkhd, mdhd) and WebM (Segment Info Duration). On any problem the original bytes are returned unchanged. */
+function recFixDur(buf,ms){
+ try{
+  const u=new Uint8Array(buf),dv=new DataView(buf);
+  if(u.length>12&&u[4]===0x66&&u[5]===0x74&&u[6]===0x79&&u[7]===0x70){
+   let mts=1000;const cont={moov:1,trak:1,mdia:1};
+   const put=(off,ver,d)=>{if(ver){dv.setUint32(off,Math.floor(d/4294967296));dv.setUint32(off+4,d>>>0);}else dv.setUint32(off,d>>>0);};
+   const walk=(s,e)=>{let p=s;while(p+8<=e){let sz=dv.getUint32(p),hs=8;const t=String.fromCharCode(u[p+4],u[p+5],u[p+6],u[p+7]);
+     if(sz===1){sz=dv.getUint32(p+8)*4294967296+dv.getUint32(p+12);hs=16;}else if(sz===0)sz=e-p;
+     if(sz<hs||p+sz>e)break;
+     if(cont[t])walk(p+hs,p+sz);
+     else if(t==='mvhd'||t==='mdhd'){const b=p+hs,ver=u[b],ts=dv.getUint32(b+(ver?20:12));if(t==='mvhd')mts=ts;put(b+(ver?24:16),ver,Math.round(ms/1000*ts));}
+     else if(t==='tkhd'){const b=p+hs,ver=u[b];put(b+(ver?28:20),ver,Math.round(ms/1000*mts));}
+     p+=sz;}};
+   walk(0,u.length);return buf;
+  }
+  if(u[0]===0x1A&&u[1]===0x45&&u[2]===0xDF&&u[3]===0xA3){
+   const vint=p=>{let l=1,m=0x80;while(l<8&&!(u[p]&m)){l++;m>>=1;}let v=u[p]&(m-1);for(let i=1;i<l;i++)v=v*256+u[p+i];return{l,v};};
+   const eid=p=>{let l=1,m=0x80;while(l<4&&!(u[p]&m)){l++;m>>=1;}let v=0;for(let i=0;i<l;i++)v=v*256+u[p+i];return{l,v};};
+   let p=0,seg=-1;
+   while(p<64){const id=eid(p),sz=vint(p+id.l);if(id.v===0x18538067){seg=p+id.l+sz.l;break;}p+=id.l+sz.l+sz.v;}
+   if(seg<0)return buf;
+   p=seg;let isz=null,ipos=0,istart=0;
+   while(p<seg+4096){const id=eid(p),sz=vint(p+id.l);if(id.v===0x1549A966){isz=sz;ipos=p+id.l;istart=ipos+sz.l;break;}p+=id.l+sz.l+sz.v;}
+   if(!isz)return buf;
+   const iend=istart+isz.v;let q=istart;
+   while(q<iend){const id=eid(q),sz=vint(q+id.l);if(id.v===0x4489)return buf;q+=id.l+sz.l+sz.v;}
+   const dur=new Uint8Array(11);dur[0]=0x44;dur[1]=0x89;dur[2]=0x88;new DataView(dur.buffer).setFloat64(3,ms);
+   const nv=isz.v+11;let nl=isz.l;while(nv>=Math.pow(2,7*nl)-1)nl++;
+   const szb=new Uint8Array(nl);let v=nv;for(let i=nl-1;i>=0;i--){szb[i]=v%256;v=Math.floor(v/256);}szb[0]|=0x80>>(nl-1);
+   const out=new Uint8Array(u.length+11+nl-isz.l);let o=0;
+   out.set(u.subarray(0,ipos),o);o+=ipos;out.set(szb,o);o+=nl;
+   out.set(u.subarray(istart,iend),o);o+=iend-istart;out.set(dur,o);o+=11;out.set(u.subarray(iend),o);
+   return out.buffer;
+  }
+ }catch(e){}
+ return buf;
+}
+async function recFixBlob(blob,ms){try{return new Blob([recFixDur(await blob.arrayBuffer(),ms)],{type:blob.type});}catch(e){return blob;}}
+
 const REC_T=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
 function recMime(){if(!window.MediaRecorder)return '';for(const m of REC_T){try{if(MediaRecorder.isTypeSupported(m))return m;}catch(e){}}return '';}
 let recBlob=null,recUrl=null,recTick=0;
@@ -63,10 +103,10 @@ async function recStart(){
  let mr;try{mr=new MediaRecorder(vs,mt?{mimeType:mt,videoBitsPerSecond:5e6}:{videoBitsPerSecond:5e6});}catch(e){try{mr=new MediaRecorder(vs);}catch(e2){note('Recording could not start');return;}}
  const ch=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)ch.push(e.data);};
  const r={mr,rc,rx,t0:performance.now(),dst,mic,msrc,gw:W,gh:H,mt};
- mr.onstop=()=>{
+ mr.onstop=async()=>{
   try{if(r.dst&&master)master.disconnect(r.dst);if(r.msrc)r.msrc.disconnect();if(r.mic)r.mic.getTracks().forEach(t=>t.stop());}catch(e){}
   if(rec===r)rec=null;recLbl();
-  const type=(mr.mimeType||mt||'video/webm').split(';')[0];recBlob=new Blob(ch,{type});
+  const type=(mr.mimeType||mt||'video/webm').split(';')[0];recBlob=await recFixBlob(new Blob(ch,{type}),performance.now()-r.t0);
   if(recUrl)URL.revokeObjectURL(recUrl);recUrl=URL.createObjectURL(recBlob);
   const v=$('recvid');v.src=recUrl;$('recv').classList.add('show');try{v.load();}catch(e){}};
  rec=r;mr.start(1000);recLbl();note('Recording. Tap the red Stop button when done');

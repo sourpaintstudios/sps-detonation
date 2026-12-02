@@ -55,7 +55,8 @@ function close(){if(!back)return;back.style.display='none';try{vid.pause();vid.r
 var t=0,h=setInterval(function(){t++;var st=D.querySelector(HOST);if(!st&&t<80)return;clearInterval(h);if(!st||D.getElementById('tipcan'))return;
  var b=D.createElement('button');b.type='button';b.id='tipcan';b.setAttribute('aria-label','Tip bucket');b.innerHTML='<img src="'+BASE+'can.webp" alt="">';b.onclick=open;st.appendChild(b);},250);
 window.SPT={open:open,close:close};
-setTimeout(function(){try{var card=D.getElementById('card'),v=card&&card.querySelector('div[style*="opacity"]');if(v)v.textContent='v1.58 · Sour Paint Studios';
+setTimeout(function(){try{var card=D.getElementById('card'),v=card&&card.querySelector('div[style*="opacity"]');if(v)v.textContent='v1.59 · Sour Paint Studios';
 var ul=D.querySelector('#pA ul');if(ul){var li=D.createElement('li');li.textContent='v1.58 — Tip bucket. Tap the can in the lower left of the start screen to watch a short clip (a different one each time), then tip $3, $5 or $10 through Square. Tips help keep Sour Paint Studios making free apps.';ul.insertBefore(li,ul.firstChild);}
+if(ul){var l9=D.createElement('li');l9.textContent='v1.59 — Saved recordings now show their true length in your phone gallery (they used to show about 3 seconds). Nothing else changed.';ul.insertBefore(l9,ul.firstChild);}
 var ol=D.querySelector('#pH ol');if(ol){var l=D.createElement('li');l.innerHTML='<b>Tip bucket:</b> On the start screen, tap the tip can in the lower left. A clip plays. Tap the clip to replay it. Hit $3, $5 or $10 and Square opens so you can leave a tip. Tap Not tonight to close.';ol.insertBefore(l,ol.firstChild);}}catch(e){}},4200);
 }catch(e){console.warn('tip',e);}})();
